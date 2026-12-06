@@ -64,8 +64,25 @@ const Charts = (() => {
     };
   }
 
+  // Tukey fences: values beyond them are stragglers (a GPS glitch, a missed stop, a
+  // substitute bus) that would otherwise stretch the axis and squash the real cluster.
+  // The IQR gets a floor so a tight cluster doesn't flag ordinary minute-to-minute noise,
+  // and small samples are left alone.
+  const FENCE_K = 1.5, MIN_IQR = 3, MIN_N_TO_CLIP = 8;
+  function fences(values) {
+    if (values.length < MIN_N_TO_CLIP) return [-Infinity, Infinity];
+    const s = [...values].sort((a, b) => a - b);
+    const q1 = quantile(s, 0.25), q3 = quantile(s, 0.75);
+    const iqr = Math.max(q3 - q1, MIN_IQR);
+    return [q1 - FENCE_K * iqr, q3 + FENCE_K * iqr];
+  }
+
+  // Axis range covering the in-fence values and the reference lines. Values outside it
+  // are drawn clamped to the edge (winsorized for display only; stats use the raw values).
   function domain(values, refs) {
-    const all = [...values, ...refs.filter((r) => r != null)];
+    const [fLo, fHi] = fences(values);
+    const inView = values.filter((v) => v >= fLo && v <= fHi);
+    const all = [...inView, ...refs.filter((r) => r != null)];
     let lo = Math.floor(Math.min(...all)) - 1, hi = Math.floor(Math.max(...all)) + 2;
     while (hi - lo < 12) { lo -= 1; if (hi - lo < 12) hi += 1; }
     return [lo, hi];
@@ -129,7 +146,15 @@ const Charts = (() => {
     const x = (m) => margin.l + ((m - lo) / (hi - lo)) * pw;
     const bins = [];
     for (let m = lo; m < hi; m++) bins.push({ m, rows: [] });
-    for (const r of rows) bins[Math.floor(r.m) - lo]?.rows.push(r);
+    // The first and last bins never hold in-view values (domain() pads by a minute on
+    // each side), so stragglers outside the axis are collected there.
+    const first = bins[0], last = bins[bins.length - 1];
+    for (const r of rows) {
+      const i = Math.floor(r.m) - lo;
+      if (i < 0) { first.rows.push(r); first.overflow = "before"; }
+      else if (i >= bins.length) { last.rows.push(r); last.overflow = "after"; }
+      else bins[i].rows.push(r);
+    }
     const maxC = Math.max(1, ...bins.map((b) => b.rows.length));
     const step = Math.max(1, Math.ceil(maxC / 4));
     const yMax = Math.ceil(maxC / step) * step;
@@ -151,13 +176,21 @@ const Charts = (() => {
       if (c) {
         const top = y(c), base = y(0), r = Math.min(4, barW / 2, base - top);
         bar = el("path", {
-          class: "bar",
+          class: b.overflow ? "bar bar-overflow" : "bar",
           d: `M${bx},${base}V${top + r}Q${bx},${top} ${bx + r},${top}H${bx + barW - r}Q${bx + barW},${top} ${bx + barW},${top + r}V${base}Z`,
         }, svg);
       }
       const hit = el("rect", { class: "hit", x: x(b.m), y: margin.t, width: band, height: ph, tabindex: c ? 0 : -1 }, svg);
       const label = `${c} morning${c === 1 ? "" : "s"}`;
-      const range = `${clock(b.m)}–${clock(b.m + 1)} (${signed(b.m - refs.sched, 0)} min vs schedule)`;
+      if (b.overflow && c) {
+        const t = el("text", { class: "overflow-label", x: x(b.m) + band / 2, y: y(c) - 5, "text-anchor": "middle" }, svg);
+        t.textContent = b.overflow === "before" ? "earlier" : "later";
+      }
+      const range = b.overflow === "before"
+        ? `Before ${clock(b.m + 1)} (outliers, shown at edge)`
+        : b.overflow === "after"
+          ? `${clock(b.m)} or later (outliers, shown at edge)`
+          : `${clock(b.m)}–${clock(b.m + 1)} (${signed(b.m - refs.sched, 0)} min vs schedule)`;
       hit.setAttribute("aria-label", `${range}: ${label}`);
       const dates = b.rows.map((r) => r.label);
       const enter = (evt) => {
@@ -193,7 +226,7 @@ const Charts = (() => {
     references(svg, x, margin.t, margin.t + ph, refs);
 
     let d = `M${x(lo)},${y(0)}`;
-    s.forEach((v, i) => { d += `H${x(v)}V${y((i + 1) / n)}`; });
+    s.forEach((v, i) => { d += `H${x(Math.min(hi, Math.max(lo, v)))}V${y((i + 1) / n)}`; });
     d += `H${x(hi)}`;
     el("path", { class: "area", d: `${d}V${y(0)}Z` }, svg);
     el("path", { class: "line", d }, svg);

@@ -188,6 +188,8 @@ h2 { font-size: 14px; font-weight: 600; margin: 0; }
 .chart .eta-band { fill: var(--ink); opacity: 0.06; }
 .chart .eta { stroke: var(--ink); stroke-width: 1.5; }
 .chart .bar { fill: var(--series); }
+.chart .bar-overflow { fill: var(--muted); }
+.chart .overflow-label { fill: var(--muted); font-size: 10px; }
 .chart .hit { fill: transparent; cursor: default; outline: none; }
 .chart .hit:hover + .bar-hl, .chart .hit:focus + .bar-hl { opacity: 1; }
 .chart .bar-hl { fill: var(--ink); opacity: 0; pointer-events: none; }
