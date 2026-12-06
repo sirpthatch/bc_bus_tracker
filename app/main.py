@@ -35,9 +35,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
+# Paths the browser fetches on its own (favicon, iOS home-screen icons, crawlers). Some
+# browsers, Safari in particular, load these in a separate request context that doesn't
+# share the page's credentials, so a 401 here shows a second sign-in prompt. None of them
+# exist, so answer 404 without asking for a password.
+AUTH_EXEMPT = {"/healthz", "/favicon.ico", "/robots.txt"}
+
+
+def _auth_exempt(path: str) -> bool:
+    return path in AUTH_EXEMPT or (path.startswith("/apple-touch-icon") and path.endswith(".png"))
+
+
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if config.SITE_PASSWORD and request.url.path != "/healthz":
+    if config.SITE_PASSWORD and not _auth_exempt(request.url.path):
         expected = base64.b64encode(f"{config.SITE_USER}:{config.SITE_PASSWORD}".encode()).decode()
         given = request.headers.get("authorization", "").removeprefix("Basic ")
         if not secrets.compare_digest(given, expected):
