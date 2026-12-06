@@ -56,6 +56,17 @@ async def basic_auth(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def revalidate_static(request: Request, call_next):
+    # Without an explicit policy, Safari caches the page's JS/CSS heuristically and can keep
+    # running an old version for days after a deploy. no-cache still allows the cached copy,
+    # but only after a cheap ETag check confirms it is current.
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}

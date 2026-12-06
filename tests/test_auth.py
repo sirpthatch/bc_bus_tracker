@@ -34,3 +34,10 @@ def test_browser_icon_requests_do_not_challenge(client, path):
 
 def test_api_still_protected(client):
     assert client.get("/api/status").status_code == 401
+
+
+def test_static_files_revalidate(client):
+    token = base64.b64encode(f"{config.SITE_USER}:pw".encode()).decode()
+    r = client.get("/charts.js", headers={"Authorization": f"Basic {token}"})
+    assert r.status_code == 200
+    assert r.headers["Cache-Control"] == "no-cache"
